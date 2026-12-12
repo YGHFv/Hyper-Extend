@@ -14,6 +14,7 @@ import io.github.YGHFv.HyperExtend.core.ModuleLog
 import io.github.YGHFv.HyperExtend.hook.HookRuntime
 import io.github.YGHFv.HyperExtend.hook.HookSettings
 import io.github.YGHFv.HyperExtend.hook.Reflect
+import io.github.YGHFv.HyperExtend.hook.dex.HostDexQuery
 import java.lang.reflect.Method
 
 internal object NotificationHooks {
@@ -36,7 +37,11 @@ internal object NotificationHooks {
     }
 
     internal fun resolve(loader: ClassLoader, spec: SystemUiMethod): Method? {
-        val method = Reflect.loadClass(loader, spec.owner)?.declaredMethods?.firstOrNull(spec::matches)
+        // 先按宿主 DEX 的结构解析，覆盖 R8/重打包导致的类包名变化；
+        // 已知类仍保留为经过取证的回退路径，便于老版本没有可用 native bridge 时工作。
+        val dynamic = if (spec.owner.startsWith("android.") || spec.owner.startsWith("java.")) null else
+            HostDexQuery.resolveMethod(spec.owner, spec.name, spec.parameters, spec.returns, spec.isStatic, loader)
+        val method = dynamic ?: Reflect.loadClass(loader, spec.owner)?.declaredMethods?.firstOrNull(spec::matches)
         if (method == null) ModuleLog.warn("systemui target missing: ${spec.owner}#${spec.name}${spec.parameters}")
         return method?.also { it.isAccessible = true }
     }

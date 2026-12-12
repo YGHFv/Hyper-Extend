@@ -3,6 +3,7 @@ package io.github.YGHFv.HyperExtend.hook.feature.milink
 
 import android.content.Context
 import io.github.YGHFv.HyperExtend.hook.Reflect
+import io.github.YGHFv.HyperExtend.hook.dex.HostDexQuery
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -162,6 +163,10 @@ internal object MilinkTargets {
         sendAppEvidenceTargets + sendAppHookTargets + cameraDeviceTarget
 
     fun resolve(loader: ClassLoader, target: MilinkTarget): Method? {
+        val dynamic = HostDexQuery.resolveMethod(
+            target.owner, target.name, target.parameters, target.returns, target.isStatic, loader,
+        )
+        if (dynamic != null) return dynamic
         val clazz = Reflect.loadClass(loader, target.owner) ?: return null
         val parameterTypes = target.parameters.map(::typeOf).toTypedArray()
         val returnType = typeOf(target.returns)

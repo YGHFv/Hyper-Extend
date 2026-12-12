@@ -4,7 +4,9 @@ package io.github.YGHFv.HyperExtend.hook.dex
 import io.github.YGHFv.HyperExtend.core.ModuleLog
 import io.github.YGHFv.HyperExtend.hook.HookRuntime
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.query.FindClass
 import org.luckypray.dexkit.query.FindMethod
+import org.luckypray.dexkit.query.matchers.ClassMatcher
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import android.os.Build
 import android.os.Process
@@ -31,10 +33,45 @@ internal class HostDexQuery private constructor(private val bridge: DexKitBridge
         return matches.single()
     }
 
+    /**
+     * 按类简单名、完整方法签名和静态属性解析宿主成员。
+     *
+     * 这是所有旧版 `SystemUiMethod` 靶点共用的动态入口：类的包名变化时，
+     * DexKit 只接受唯一同名类和唯一完整签名，避免把同名方法误挂到别的组件。
+     */
+    fun resolveMethod(owner: String, name: String, parameters: List<String>, returns: String,
+        static: Boolean, loader: ClassLoader): java.lang.reflect.Method? {
+        val ownerClass = runCatching { Class.forName(owner, false, loader) }.getOrNull()
+        val classNames = if (ownerClass != null) listOf(owner) else {
+            val simple = owner.substringAfterLast('.')
+            bridge.findClass(
+                FindClass.create().matcher(ClassMatcher.create().className(simple)),
+            ).map { it.name }.distinct()
+        }
+        val matches = classNames.flatMap { className ->
+            runCatching {
+                val data = bridge.getClassData(className) ?: return@runCatching emptyList()
+                val signature = data.methods.filter {
+                    it.isMethod && it.paramTypeNames == parameters && it.returnTypeName == returns &&
+                        java.lang.reflect.Modifier.isStatic(it.modifiers) == static
+                }
+                // 优先保留已知名；名称变化时仅接受该类中唯一的同签名方法，避免误挂重载。
+                val named = signature.filter { it.methodName == name }
+                (if (named.size == 1) named else if (named.isEmpty() && signature.size == 1) signature else emptyList())
+                    .map { it to className }
+            }.getOrDefault(emptyList())
+        }
+        if (matches.size != 1) return null
+        return runCatching { matches.single().first.getMethodInstance(loader).apply { isAccessible = true } }
+            .getOrNull()
+    }
+
     override fun close() = bridge.close()
 
     companion object {
         @Volatile private var loaded = false
+        @Volatile private var cached: HostDexQuery? = null
+        @Volatile private var cachedKey: List<String> = emptyList()
 
         @Synchronized private fun loadLibrary() {
             if (loaded) return
@@ -82,6 +119,21 @@ internal class HostDexQuery private constructor(private val bridge: DexKitBridge
                 bridge.close()
                 throw failure
             }
+        }
+
+        /** 进程内一次宿主分派共享桥接，避免每个静态靶点重复解析整个 SystemUI DEX。 */
+        fun resolveMethod(owner: String, name: String, parameters: List<String>, returns: String,
+            static: Boolean, loader: ClassLoader): java.lang.reflect.Method? {
+            val key = HookRuntime.codePaths.distinct()
+            val query = synchronized(this) {
+                if (cached == null || cachedKey != key) {
+                    cached?.close()
+                    cached = runCatching { open() }.getOrNull()
+                    cachedKey = key
+                }
+                cached
+            } ?: return null
+            return query.resolveMethod(owner, name, parameters, returns, static, loader)
         }
     }
 }

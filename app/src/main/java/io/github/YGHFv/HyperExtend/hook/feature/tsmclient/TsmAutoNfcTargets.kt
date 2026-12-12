@@ -3,6 +3,7 @@ package io.github.YGHFv.HyperExtend.hook.feature.tsmclient
 
 import android.os.Bundle
 import io.github.YGHFv.HyperExtend.hook.Reflect
+import io.github.YGHFv.HyperExtend.hook.dex.HostDexQuery
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -20,8 +21,16 @@ internal object TsmAutoNfcTargets {
     val onDestroy = TsmAutoNfcTarget("onDestroy", emptyList())
     val all = listOf(onCreate, onDestroy)
 
-    fun resolve(owner: Class<*>, target: TsmAutoNfcTarget): Method? =
-        Reflect.declaredMethodsIncludingInherited(owner).firstOrNull { matches(it, target) }
+    fun resolve(loader: ClassLoader, target: TsmAutoNfcTarget): Method? {
+        // TSM 客户端会随版本重打包包名；先按类简单名和完整签名动态定位，
+        // DexKit 不可用时再回退到已审计的类和生命周期方法。
+        val dynamic = HostDexQuery.resolveMethod(
+            ACTIVITY, target.name, target.parameters, target.returns, false, loader,
+        )
+        if (dynamic != null) return dynamic
+        val owner = Reflect.loadClass(loader, ACTIVITY) ?: return null
+        return Reflect.declaredMethodsIncludingInherited(owner).firstOrNull { matches(it, target) }
+    }
 
     internal fun matches(method: Method, target: TsmAutoNfcTarget): Boolean =
         method.name == target.name &&

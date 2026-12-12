@@ -20,18 +20,14 @@ internal object TsmAutoNfc {
     private val policy = TsmAutoNfcPolicy()
 
     fun install(loader: ClassLoader): Int {
-        val activity = Reflect.loadClass(loader, TsmAutoNfcTargets.ACTIVITY) ?: run {
-            ModuleLog.warn("$LABEL: target class missing ${TsmAutoNfcTargets.ACTIVITY}")
-            return 0
-        }
         var installed = 0
         for (target in TsmAutoNfcTargets.all) {
-            val method = TsmAutoNfcTargets.resolve(activity, target)
+            val method = TsmAutoNfcTargets.resolve(loader, target)
             if (method == null) {
-                ModuleLog.warn("$LABEL: target missing ${activity.name}#${target.name}")
+                ModuleLog.warn("$LABEL: target missing ${TsmAutoNfcTargets.ACTIVITY}#${target.name}")
                 continue
             }
-            val label = "$LABEL/${activity.simpleName}#${target.name}"
+            val label = "$LABEL/${method.declaringClass.simpleName}#${target.name}"
             val hooked = when (target) {
                 TsmAutoNfcTargets.onCreate -> HookRuntime.hookAfter(method, label) { chain, original ->
                     opened(chain.thisObject)

@@ -56,7 +56,12 @@ internal object ScreenshotClipboard {
                     .reflect(loader)
             }
         }.onFailure { ModuleLog.warn("screenshot_clipboard：DexKit 门禁识别失败，回退静态结构（${it.javaClass.simpleName}）") }.getOrNull()
-        val gate = dynamicGate ?: ScreenshotClipboardTargets.resolve(util, Context::class.java) ?: run {
+        val dynamicGateMethod = listOf("o", "p").mapNotNull { name ->
+            HostDexQuery.resolveMethod(
+                util.name, name, listOf("android.content.Context"), "boolean", true, loader,
+            )
+        }.distinctBy { it.toGenericString() }.singleOrNull()
+        val gate = dynamicGate ?: dynamicGateMethod ?: ScreenshotClipboardTargets.resolve(util, Context::class.java) ?: run {
             ModuleLog.warn("screenshot_clipboard：复制门禁签名缺失或不唯一，跳过安装")
             return 0
         }

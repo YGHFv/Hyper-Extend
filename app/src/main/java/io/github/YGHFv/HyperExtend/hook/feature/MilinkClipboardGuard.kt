@@ -6,13 +6,16 @@ import android.net.Uri
 import io.github.YGHFv.HyperExtend.core.ModuleLog
 import io.github.YGHFv.HyperExtend.hook.HookRuntime
 import io.github.YGHFv.HyperExtend.hook.Reflect
+import io.github.YGHFv.HyperExtend.hook.dex.HostDexQuery
 import java.io.IOException
 
 internal object MilinkClipboardGuard {
     fun install(loader: ClassLoader): Int {
-        val type = Reflect.loadClass(loader,
-            "com.xiaomi.dist.universalclipboardservice.utils.FileUtil") ?: return 0
-        val method = type.declaredMethods.singleOrNull {
+        val owner = "com.xiaomi.dist.universalclipboardservice.utils.FileUtil"
+        val method = HostDexQuery.resolveMethod(
+            owner, "isAvailableUri", listOf("android.net.Uri", "android.content.Context"),
+            "boolean", false, loader,
+        ) ?: Reflect.loadClass(loader, owner)?.declaredMethods?.singleOrNull {
             it.name == "isAvailableUri" && it.returnType == Boolean::class.javaPrimitiveType &&
                 it.parameterTypes.contentEquals(arrayOf(Uri::class.java, Context::class.java))
         } ?: return 0
