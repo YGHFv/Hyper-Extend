@@ -19,6 +19,7 @@ import io.github.YGHFv.HyperExtend.core.ModuleLog
 import io.github.YGHFv.HyperExtend.hook.HookRuntime
 import io.github.YGHFv.HyperExtend.hook.Reflect
 import io.github.YGHFv.HyperExtend.hook.feature.screenshot.ScreenshotClipboardTargets
+import io.github.YGHFv.HyperExtend.hook.dex.HostDexQuery
 
 internal object ScreenshotClipboard {
     private val lock = Any()
@@ -49,26 +50,38 @@ internal object ScreenshotClipboard {
     private fun installWithContext(loader: ClassLoader, app: Context): Int {
         // 旧宿主为 o(Context)，新宿主为 p(Context)，两者都必须核对完整签名。
         val util = Reflect.loadClass(loader, "com.miui.screenshot.util.Util") ?: return 0
-        val gate = ScreenshotClipboardTargets.resolve(util, Context::class.java) ?: run {
+        val dynamicGate = runCatching {
+            HostDexQuery.open().use { query ->
+                query.unique("mi_screen_shots_write_clipboard_enable", listOf("android.content.Context"), "boolean", true)
+                    .reflect(loader)
+            }
+        }.onFailure { ModuleLog.warn("screenshot_clipboard：DexKit 门禁识别失败，回退静态结构（${it.javaClass.simpleName}）") }.getOrNull()
+        val gate = dynamicGate ?: ScreenshotClipboardTargets.resolve(util, Context::class.java) ?: run {
             ModuleLog.warn("screenshot_clipboard：复制门禁签名缺失或不唯一，跳过安装")
             return 0
         }
         // 压缩保存方法可能内联禁用判断，反优化其所在类才能让新挂钩实际执行。
-        val copier = listOf("s1.e\$a", "h1.g\$a").mapNotNull {
+        val dynamicCopier = runCatching {
+            HostDexQuery.open().use { query ->
+                query.unique("Not support super clipboard.",
+                    listOf("android.content.Context", "android.net.Uri", "boolean", "boolean"), "void", false) {
+                    invokes -> invokes.any { it.contains("setPrimaryClip") }
+                }.reflect(loader)
+            }
+                }.onFailure { ModuleLog.warn("screenshot_clipboard：DexKit 保存调用方识别失败，回退静态结构（${it.javaClass.simpleName}）") }.getOrNull()
+        val copierMethod = dynamicCopier ?: listOf("s1.e\$a", "h1.g\$a").mapNotNull {
             runCatching { Class.forName(it, false, loader) }.getOrNull()
-        }.filter { type ->
+        }.flatMap { type ->
             runCatching {
-                type.getDeclaredMethod("i", Context::class.java, Uri::class.java,
-                    Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-            }.getOrNull()?.returnType == Void.TYPE
-        }
-        if (copier.size != 1) {
+                listOf(type.getDeclaredMethod("i", Context::class.java, Uri::class.java,
+                    Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType))
+            }.getOrDefault(emptyList())
+        }.singleOrNull()
+        if (copierMethod == null) {
             ModuleLog.warn("screenshot_clipboard：保存调用方缺失或不唯一，跳过安装")
             return 0
         }
-        if (!copier.single().declaredMethods.map {
-                HookRuntime.deoptimize(it, "screenshot_clipboard/保存调用方")
-            }.all { it }) return 0
+        if (!HookRuntime.deoptimize(copierMethod, "screenshot_clipboard/保存调用方")) return 0
         val write = ClipboardManager::class.java.getDeclaredMethod("setPrimaryClip", ClipData::class.java)
         if (!HookRuntime.hook(write, "screenshot_clipboard/publishGuard") { chain ->
                 if (replay.get() == true) {

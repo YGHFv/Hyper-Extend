@@ -7,8 +7,10 @@ app/build/
 
 # 本机与私有环境
 local.properties
+signing.properties
 *.jks
 *.keystore
+*.p12
 
 # 参考实现、宿主 APK 与诊断材料：体积大且不属于模块源码
 .workbuddy/

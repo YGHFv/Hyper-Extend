@@ -1,8 +1,53 @@
 import org.gradle.api.tasks.Sync
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// 本机配置不入库；CI 从同一组固定密钥的 Secrets 注入，Release 绝不回退到 debug。
+val releaseSigningProperties = Properties().apply {
+    rootProject.file("signing.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+fun releaseSigningValue(name: String, environment: String): String? =
+    providers.environmentVariable(environment).orNull?.takeIf { it.isNotBlank() }
+        ?: releaseSigningProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath = releaseSigningValue("storeFile", "HYPEREXTEND_KEYSTORE_PATH")
+val releaseStorePassword = releaseSigningValue("storePassword", "HYPEREXTEND_STORE_PASSWORD")
+val releaseKeyAlias = releaseSigningValue("keyAlias", "HYPEREXTEND_KEY_ALIAS")
+val releaseKeyPassword = releaseSigningValue("keyPassword", "HYPEREXTEND_KEY_PASSWORD")
+val releaseCertificateSha256 = releaseSigningValue("certificateSha256", "HYPEREXTEND_CERTIFICATE_SHA256")
+val fixedCertificateSha256 = rootProject.file("signing-certificate.sha256").readText().trim()
+
+val validateFixedReleaseSigning = tasks.register("validateFixedReleaseSigning") {
+    group = "verification"
+    description = "核对固定 Release 密钥及证书指纹，缺失或不匹配时中止构建"
+    doLast {
+        check(listOf(releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword,
+            releaseCertificateSha256).all { !it.isNullOrBlank() }) {
+            "缺少固定 Release 签名配置：请填写 signing.properties 或 HYPEREXTEND_* 环境变量；禁止回退到 debug 签名"
+        }
+        val expected = requireNotNull(releaseCertificateSha256).replace(":", "").lowercase()
+        check(expected.matches(Regex("[0-9a-f]{64}"))) { "固定签名 certificateSha256 必须是完整 SHA-256 指纹" }
+        check(expected == fixedCertificateSha256) { "签名配置与仓库固定证书不一致，拒绝更换发布身份" }
+        val signingFile = rootProject.file(requireNotNull(releaseStorePath))
+        check(signingFile.isFile) { "固定 Release 密钥文件不存在" }
+        val keyStore = KeyStore.getInstance(signingFile, requireNotNull(releaseStorePassword).toCharArray())
+        val alias = requireNotNull(releaseKeyAlias)
+        check(keyStore.isKeyEntry(alias)) { "固定 Release 密钥别名不存在或没有私钥" }
+        val certificate = requireNotNull(keyStore.getCertificate(alias)) { "固定 Release 签名证书不存在" }
+        val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        check(actual == expected) { "Release 密钥证书与指定的固定 SHA-256 指纹不一致，拒绝构建" }
+        check(keyStore.getKey(alias, requireNotNull(releaseKeyPassword).toCharArray()) is java.security.PrivateKey) {
+            "固定 Release 签名条目不是私钥"
+        }
+        logger.lifecycle("固定 Release 签名校验通过，证书 SHA-256：$actual")
+    }
 }
 
 // 原生载体尚未通过宿主验收，只在显式请求的本地原型构建中打包。
@@ -94,16 +139,18 @@ android {
         compose = true
     }
 
-    /**
-     * 两个构建类型的差别只有一个：**压不压缩**。
-     *
-     * 这不是「优化与否」的偏好问题。模块的 dex 会被注入宿主进程（SystemUI、system_server），
-     * debug 构建往里塞一份未压缩、含整个 Compose + miuix 的 dex，直接后果是宿主启动变慢、
-     * 常驻内存抬高 —— 用户看到的就是「启用模块之后整机发卡」。所以**日常用的那个包是 release**。
-     *
-     * release 继续用 debug 签名：本模块只在自己设备上装，不需要发布用的密钥，
-     * 而沿用同一个签名意味着切换构建类型时可以直接覆盖安装（不用先卸载）。
-     */
+    // DexKit 从模块 APK 直接映射原生库，不在宿主目录提取文件。
+    packaging { jniLibs { useLegacyPackaging = false } }
+
+    // 正式构建使用固定私钥；debug 仅供本地调试，签名与压缩配置均与 Release 分离。
+    signingConfigs {
+        create("release") {
+            storeFile = releaseStorePath?.let { rootProject.file(it) }
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
     buildTypes {
         debug {
             // 只用于本地排查（断点、未混淆的堆栈）。**不要把它装到设备上日常使用**：
@@ -120,7 +167,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -130,6 +177,10 @@ android {
     }
 }
 
+// 配置阶段不阻挡单测和 debug；所有正式构建必须先核对固定签名。
+tasks.matching { it.name == "preReleaseBuild" || it.name == "validateSigningRelease" }
+    .configureEach { dependsOn(validateFixedReleaseSigning) }
+
 if (launcherNativePrototype) {
     // AGP 不会为自定义生成目录自动推导 Sync 任务依赖，显式接入 Java 资源处理任务。
     val mergeTask = requireNotNull(mergeLauncherNativeResources)
@@ -138,6 +189,7 @@ if (launcherNativePrototype) {
 }
 
 dependencies {
+    implementation("org.luckypray:dexkit:2.3.0")
     testImplementation("junit:junit:4.13.2")
     // 模块主界面：miuix（HyperOS 风格 Compose UI 库）+ activity-compose 提供的 setContent。
     implementation("androidx.activity:activity-compose:1.13.0")

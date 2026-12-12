@@ -30,7 +30,18 @@ internal object MiSoundVolumeHooks {
         if (Build.VERSION.SDK_INT < 33) return 0
         val type = Reflect.loadClass(loader, AppVolumeSettings.SERVICE) ?: return 0
         val controller = Reflect.loadClass(loader, "com.miui.misound.playervolume.a") ?: return 0
-        val (targets, controllerField) = MiSoundVolumeTargets.resolve(type, controller)
+        val static = runCatching { MiSoundVolumeTargets.resolve(type, controller) }.getOrNull()
+        val controllerField = static?.second ?: runCatching {
+            MiSoundVolumeTargets.resolveControllerField(type, controller)
+        }.getOrElse {
+            ModuleLog.warn("app_volume：控制器字段不唯一，跳过安装")
+            return 0
+        }
+        val targets = MiSoundVolumeTargets.resolveDynamic(controller) ?: static?.first ?: run {
+            ModuleLog.warn("app_volume：静态与 DexKit 语义定位均失败，跳过安装")
+            return 0
+        }
+        ModuleLog.info("app_volume targets=${if (targets == static?.first) "static" else "dexkit"}")
         val backend = MiSoundAppVolumeBackend(loader, controller, targets)
         val controllerContext = controller.getDeclaredField("c").apply { isAccessible = true }
         val ball = controller.getDeclaredField("m").apply { isAccessible = true }

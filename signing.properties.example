@@ -1,0 +1,8 @@
+# 复制为仓库根目录的 signing.properties，并填写此前确定的固定签名。
+# signing.properties 和私钥文件禁止提交；路径相对仓库根目录，也可使用绝对路径。
+# certificateSha256 填写固定证书的完整 SHA-256 指纹，可保留冒号分隔。
+storeFile=
+storePassword=
+keyAlias=
+keyPassword=
+certificateSha256=

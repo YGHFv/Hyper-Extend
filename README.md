@@ -403,9 +403,18 @@ adb shell su -c 'setprop persist.sys.hyperextend.framework_disabled 0'
 不必自己编译：每次推送 `main` 后 CI 都会跑单测并打包 release APK（见 Actions 工件），
 当 `app/build.gradle.kts` 里的 `versionName` 变化时，CI 自动建 `v<版本号>` 标签并
 发到 [Releases](https://github.com/YGHFv/Hyper-Extend/releases)。直接装那里的
-`app-release.apk` 即可，与本地 `:app:assembleRelease` 的产物同源同签名，可直接覆盖安装。
+`app-release.apk`。本地与 CI 必须配置同一份固定签名，证书一致的版本才能直接覆盖安装。
 
 ## 构建
+
+Release 必须使用此前确定的固定签名。将根目录 `signing.properties.example` 复制为
+`signing.properties`，填写密钥路径、密码、别名与固定证书的完整 SHA-256 指纹。
+配置和私钥均不入库；缺少配置或指纹不一致时构建会中止，不会回退到 debug 签名。
+
+CI 与 ReaMicro 共用以下四项 Secret：`RELEASE_KEYSTORE_BASE64`、
+`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`。工作流将
+Base64 密钥写入临时目录，并把公开固定证书指纹注入构建；不会生成临时签名。其余
+`HYPEREXTEND_*` 环境变量仍可用于本地构建，便于从 `signing.properties` 迁移。
 
 ```
 ./gradlew :app:assembleRelease

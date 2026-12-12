@@ -68,17 +68,23 @@ jobs:
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
-      # release 构建沿用 debug 签名（见 app/build.gradle.kts），
-      # 所以 CI 不需要任何密钥；这里只是把可能的缺失提前补上。
-      - name: 准备 debug 签名
+      # 本地和 CI 必须使用同一份固定私钥；缺少 Secrets 时直接失败，禁止生成临时签名。
+      - name: 准备固定 Release 签名
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            mkdir -p "$HOME/.android"
-            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -keypass android -alias androiddebugkey \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          set -euo pipefail
+          for name in RELEASE_KEYSTORE_BASE64 RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "缺少固定 Release 签名 Secret：$name"
+              exit 1
+            fi
+          done
+          umask 077
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hyperextend-release.keystore"
 
       # 版本号的唯一来源是 app/build.gradle.kts，发版任务据此决定要不要建标签。
       - name: 读取版本号
@@ -93,6 +99,12 @@ jobs:
           echo "本次构建：versionName=$VERSION versionCode=$CODE"
 
       - name: 测试并组装 Release
+        env:
+          HYPEREXTEND_KEYSTORE_PATH: ${{ runner.temp }}/hyperextend-release.keystore
+          HYPEREXTEND_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          HYPEREXTEND_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          HYPEREXTEND_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          HYPEREXTEND_CERTIFICATE_SHA256: bf0dd9e3f1f827eae083deeb0cba68d350d808d8593f1d62cee40a6f6c5708aa
         run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
 
       - name: 上传 APK

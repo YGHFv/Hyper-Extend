@@ -100,6 +100,9 @@ internal object HookRuntime {
 
     val codePaths: List<String> get() = hostCodePaths
 
+    /** 原生分析库属于模块 APK，宿主扫描路径只包含宿主自己的 DEX。 */
+    val moduleApkPath: String? get() = module?.moduleApplicationInfo?.sourceDir
+
     fun rememberHost(packageName: String, loader: ClassLoader) {
         hostPackageName = packageName
         hostClassLoader = loader
