@@ -137,25 +137,21 @@ object ModuleLog {
      * 回放之后新日志实时追加。文件带一行会话头（pid + 回放条数），跨进程重启可分辨。
      */
     fun attachFileSink(path: String) {
-        if (fileAttached) return
-        fileAttached = true
-        val file = runCatching {
-            val f = File(path)
-            if (f.length() > MAX_FILE_BYTES) f.delete()
-            val parent = f.parentFile
-            if (parent != null && !parent.isDirectory && !parent.mkdirs()) {
-                // 目录建不出来（多半是路径猜错了 uid 的地盘）：明确放弃，而不是留下一个
-                // 每条日志都静默写失败的句柄 —— 那会让「文件不存在」变成无法归因的现象。
-                return
-            }
-            f
-        }.getOrNull() ?: return
-        logFile = file
-        val backlog = synchronized(buffer) { buffer.toList() }
         synchronized(fileLock) {
+            if (fileAttached) return
+            // 早期回调只能推测数据路径；失败后仍允许分派器用真实 dataDir 重试。
             runCatching {
-                file.appendText("==== attach pid=${Process.myPid()} (${backlog.size} buffered) ====\n")
-                backlog.forEach { file.appendText(it + "\n") }
+                val file = File(path)
+                if (file.length() > MAX_FILE_BYTES) file.delete()
+                val parent = file.parentFile
+                if (parent != null && !parent.isDirectory && !parent.mkdirs()) return
+                synchronized(buffer) {
+                    file.appendText("==== attach pid=${Process.myPid()} (${buffer.size} buffered) ====\n")
+                    buffer.forEach { file.appendText(it + "\n") }
+                    // 只有实际写入成功才锁定句柄，避免权限失败被当成已挂载。
+                    logFile = file
+                    fileAttached = true
+                }
             }
         }
     }

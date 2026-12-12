@@ -25,10 +25,10 @@ internal class MiSoundAppVolumeBackend(
     private val icon = column.getDeclaredField("g").apply { isAccessible = true }
     private val audio = controller.getDeclaredField("e").apply { isAccessible = true }
     private val setter = controller.getDeclaredField("i").apply { isAccessible = true }
-    private val persist = controller.getDeclaredMethod("w", String::class.java, Float::class.javaPrimitiveType).apply { isAccessible = true }
+    private val persist = controller.getDeclaredMethod(targets.persist, String::class.java, Float::class.javaPrimitiveType).apply { isAccessible = true }
     private val status = controller.getDeclaredField("a").apply { isAccessible = true }
     private val ball = controller.getDeclaredField("m").apply { isAccessible = true }
-    private val remove = controller.getDeclaredMethod("D", android.view.View::class.java).apply { isAccessible = true }
+    private val remove = controller.getDeclaredMethod(targets.removeWindow, android.view.View::class.java).apply { isAccessible = true }
     private val nativeSources = Class.forName("com.miui.misound.playervolume.f", false, loader)
         .getDeclaredMethod("a", Context::class.java).apply { isAccessible = true }
     private val disabled = Class.forName(targets.postureClass, false, loader)

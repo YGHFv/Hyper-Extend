@@ -108,21 +108,21 @@ internal object MiSoundVolumeHooks {
                 }
                 original
             }) count++
-        if (HookRuntime.hook(controller.getDeclaredMethod("B"), "app_volume/misound/dataOnly") { chain ->
+        if (HookRuntime.hook(controller.getDeclaredMethod(targets.start), "app_volume/misound/dataOnly") { chain ->
                 // Service screen/settings/mute checks still run. Do not create a second window.
                 if (ready && (dataOnly.get() == true || backend.active())) null else chain.proceed()
             }) count++
-        if (HookRuntime.hook(controller.getDeclaredMethod("t"), "app_volume/misound/dataOnlyUpdate") { chain ->
+        if (HookRuntime.hook(controller.getDeclaredMethod(targets.update), "app_volume/misound/dataOnlyUpdate") { chain ->
                 if (ready && dataOnly.get() == true) null else chain.proceed()
             }) count++
-        val addWindow = controller.getDeclaredMethod("C", View::class.java, WindowManager.LayoutParams::class.java)
+        val addWindow = controller.getDeclaredMethod(targets.addWindow, View::class.java, WindowManager.LayoutParams::class.java)
         if (HookRuntime.hook(addWindow, "app_volume/misound/hideBall") { chain ->
                 val target = chain.thisObject!!
                 if (AppVolumeBridgePolicy.hideNativeBall(ready, supported(),
                         chain.args[0] === ball.get(target))) null else chain.proceed()
             }) count++
         // The private window helper can be inlined into z(); service calls can inline B()/t().
-        val deoptimized = HookRuntime.deoptimize(controller.getDeclaredMethod("z"), "app_volume/misound/ballCaller") and
+        val deoptimized = HookRuntime.deoptimize(controller.getDeclaredMethod(targets.showBall), "app_volume/misound/ballCaller") and
             HookRuntime.deoptimize(start, "app_volume/misound/startCaller")
         // 卡片样式是独立于数据桥的第二组 hook；之前只安装了这里的 5 个服务 hook，
         // MiSoundCardHooks 虽然存在但从未接入，因此原生卡片必然始终保留。

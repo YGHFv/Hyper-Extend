@@ -54,8 +54,8 @@ internal object MiSoundCardHooks {
         val adapterController = field(adapter, targets.adapterController)
         val item = field(holder, targets.holderItem)
         val callbackController = field(callback, "a")
-        val cleanup = controller.getDeclaredMethod("p").apply { isAccessible = true }
-        val add = controller.getDeclaredMethod("C", View::class.java, WindowManager.LayoutParams::class.java)
+        val cleanup = controller.getDeclaredMethod(targets.cleanupCard).apply { isAccessible = true }
+        val add = controller.getDeclaredMethod(targets.addWindow, View::class.java, WindowManager.LayoutParams::class.java)
         val bind = adapter.getDeclaredMethod("a", holder, Int::class.javaPrimitiveType)
         val create = adapter.getDeclaredMethod("b", ViewGroup::class.java, Int::class.javaPrimitiveType)
         val ctor = adapter.getDeclaredConstructor(controller, Context::class.java)
@@ -90,17 +90,17 @@ internal object MiSoundCardHooks {
                 }
                 chain.proceed()
             }) count++
-        for (name in listOf("n", "m", "y")) {
+        for (name in listOf(targets.initBall, targets.initCard, targets.showCard)) {
             if (HookRuntime.hookAfter(controller.getDeclaredMethod(name), "app_volume/card/$name") { chain, result ->
                     val host = chain.thisObject!!
                     if (supported()) card(host)?.let {
                         it.layout()
-                        if (name == "y" && it.root.isAttachedToWindow && status.getInt(host) == 5000) it.show()
+                        if (name == targets.showCard && it.root.isAttachedToWindow && status.getInt(host) == 5000) it.show()
                     }
                     result
                 }) count++
         }
-        if (HookRuntime.hook(controller.getDeclaredMethod("g"), "app_volume/card/dismiss") { chain ->
+        if (HookRuntime.hook(controller.getDeclaredMethod(targets.dismissCard), "app_volume/card/dismiss") { chain ->
                 val host = chain.thisObject!!
                 if (!supported() || status.getInt(host) != 5000) return@hook chain.proceed()
                 val current = card(host) ?: return@hook chain.proceed()

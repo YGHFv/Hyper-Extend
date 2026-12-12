@@ -18,7 +18,7 @@ import android.provider.MediaStore
 import io.github.YGHFv.HyperExtend.core.ModuleLog
 import io.github.YGHFv.HyperExtend.hook.HookRuntime
 import io.github.YGHFv.HyperExtend.hook.Reflect
-import java.lang.reflect.Modifier
+import io.github.YGHFv.HyperExtend.hook.feature.screenshot.ScreenshotClipboardTargets
 
 internal object ScreenshotClipboard {
     private val lock = Any()
@@ -47,16 +47,28 @@ internal object ScreenshotClipboard {
     }
 
     private fun installWithContext(loader: ClassLoader, app: Context): Int {
-        // Match the known target signature, not the host's version string.
+        // 旧宿主为 o(Context)，新宿主为 p(Context)，两者都必须核对完整签名。
         val util = Reflect.loadClass(loader, "com.miui.screenshot.util.Util") ?: return 0
-        val gate = util.declaredMethods.singleOrNull {
-            it.name == "o" && Modifier.isStatic(it.modifiers) &&
-                it.returnType == Boolean::class.javaPrimitiveType &&
-                it.parameterTypes.contentEquals(arrayOf(Context::class.java))
-        } ?: run {
-            ModuleLog.warn("screenshot_clipboard: target signature missing or ambiguous; skipped")
+        val gate = ScreenshotClipboardTargets.resolve(util, Context::class.java) ?: run {
+            ModuleLog.warn("screenshot_clipboard：复制门禁签名缺失或不唯一，跳过安装")
             return 0
         }
+        // 压缩保存方法可能内联禁用判断，反优化其所在类才能让新挂钩实际执行。
+        val copier = listOf("s1.e\$a", "h1.g\$a").mapNotNull {
+            runCatching { Class.forName(it, false, loader) }.getOrNull()
+        }.filter { type ->
+            runCatching {
+                type.getDeclaredMethod("i", Context::class.java, Uri::class.java,
+                    Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+            }.getOrNull()?.returnType == Void.TYPE
+        }
+        if (copier.size != 1) {
+            ModuleLog.warn("screenshot_clipboard：保存调用方缺失或不唯一，跳过安装")
+            return 0
+        }
+        if (!copier.single().declaredMethods.map {
+                HookRuntime.deoptimize(it, "screenshot_clipboard/保存调用方")
+            }.all { it }) return 0
         val write = ClipboardManager::class.java.getDeclaredMethod("setPrimaryClip", ClipData::class.java)
         if (!HookRuntime.hook(write, "screenshot_clipboard/publishGuard") { chain ->
                 if (replay.get() == true) {
@@ -77,7 +89,9 @@ internal object ScreenshotClipboard {
                     }
                 }
             }) return 0
-        return 1 + if (HookRuntime.hookReturning(gate, "screenshot_clipboard/unlock", false)) 1 else 0
+        val unlocked = HookRuntime.hookReturning(gate, "screenshot_clipboard/unlock", false)
+        ModuleLog.info("screenshot_clipboard：复制门禁=${gate.name}，挂钩成功=$unlocked")
+        return 1 + if (unlocked) 1 else 0
     }
 
     private fun hasMediaImage(clip: ClipData): Boolean = (0 until clip.itemCount).any {
